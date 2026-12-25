@@ -1,0 +1,162 @@
+{
+  "modelVersion": "V4 (CDL-H + G-AW + PN-KM)",
+  "source": "FreshRetailNet-50K (NCKH_FRN50K/results/v4/v4_results.json)",
+  "m1Wape": {
+    "MNAR": {
+      "V1_profile": 11.84,
+      "V2_em": 11.55,
+      "V3_cdl": 11.58,
+      "V4_cdlh": 11.14
+    },
+    "EOD": {
+      "V1_profile": 17.18,
+      "V2_em": 15.05,
+      "V3_cdl": 15.09,
+      "V4_cdlh": 14.53
+    }
+  },
+  "elasticityByCategory": {
+    "Nội thất": {
+      "frnCategoryId": 4,
+      "nObs": 8439,
+      "gammaNaive": -0.116,
+      "gammaV3": -0.9233,
+      "gammaV4": -0.9021,
+      "ciV4": [
+        -1.1082,
+        -0.7547
+      ],
+      "kappa": 1.8376
+    },
+    "Thời trang": {
+      "frnCategoryId": 16,
+      "nObs": 5238,
+      "gammaNaive": -1.1484,
+      "gammaV3": -2.3534,
+      "gammaV4": -2.4524,
+      "ciV4": [
+        -2.6709,
+        -2.02
+      ],
+      "kappa": 4.7476
+    },
+    "Gia dụng": {
+      "frnCategoryId": 20,
+      "nObs": 3880,
+      "gammaNaive": -0.0146,
+      "gammaV3": -1.4065,
+      "gammaV4": -1.4483,
+      "ciV4": [
+        -1.6829,
+        -1.1388
+      ],
+      "kappa": 1.7946
+    },
+    "Văn phòng & Công nghệ": {
+      "frnCategoryId": 29,
+      "nObs": 2910,
+      "gammaNaive": -1.9416,
+      "gammaV3": -2.8623,
+      "gammaV4": -2.9845,
+      "ciV4": [
+        -3.3803,
+        -2.4725
+      ],
+      "kappa": 1.4659
+    },
+    "Phụ kiện": {
+      "frnCategoryId": 10,
+      "nObs": 2425,
+      "gammaNaive": -0.4152,
+      "gammaV3": -1.3916,
+      "gammaV4": -1.4524,
+      "ciV4": [
+        -1.8012,
+        -1.011
+      ],
+      "kappa": 5.1327
+    }
+  },
+  "holdoutGapPct": [
+    {
+      "world": "W1",
+      "label": "W1 · Cầu ổn định",
+      "V2": 24.0,
+      "V3": 10.5,
+      "V4": 7.4,
+      "V4_G": 5.5
+    },
+    {
+      "world": "W2",
+      "label": "W2 · Nhảy chế độ",
+      "V2": 27.3,
+      "V3": 11.7,
+      "V4": 9.5,
+      "V4_G": 7.6
+    },
+    {
+      "world": "W3",
+      "label": "W3 · Dao động mạnh",
+      "V2": 27.9,
+      "V3": 22.1,
+      "V4": 20.4,
+      "V4_G": 20.2
+    },
+    {
+      "world": "W4",
+      "label": "W4 · Trôi liên tục",
+      "V2": 27.6,
+      "V3": 14.1,
+      "V4": 9.3,
+      "V4_G": 7.9
+    }
+  ],
+  "m2Regret": [
+    {
+      "world": "W1",
+      "label": "W1 ổn định",
+      "fixed": 431.2,
+      "cvp": 137.4,
+      "tlc": 151.1,
+      "g_aw": 115.3
+    },
+    {
+      "world": "W2",
+      "label": "W2 nhảy chế",
+      "fixed": 382.3,
+      "cvp": 196.3,
+      "tlc": 193.6,
+      "g_aw": 182.5
+    },
+    {
+      "world": "W3",
+      "label": "W3 dao động mạnh",
+      "fixed": 91.5,
+      "cvp": 350.5,
+      "tlc": 366.6,
+      "g_aw": 293.7
+    },
+    {
+      "world": "W4",
+      "label": "W4 trôi liên tục",
+      "fixed": 556.2,
+      "cvp": 383.1,
+      "tlc": 367.0,
+      "g_aw": 319.2
+    }
+  ],
+  "safetyBounds": {
+    "gammaMin": -6.0,
+    "gammaMax": -0.3,
+    "maxPriceIncreasePct": 25,
+    "minPriceDiscountPct": 30
+  },
+  "totalSeedProducts": 144,
+  "categoryCounts": {
+    "Nội thất": 10,
+    "Thời trang": 30,
+    "Gia dụng": 30,
+    "Văn phòng & Công nghệ": 38,
+    "Phụ kiện": 36
+  }
+}
