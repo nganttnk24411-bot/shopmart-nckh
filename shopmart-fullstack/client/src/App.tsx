@@ -32,6 +32,7 @@ import { ProductModal } from './components/ProductModal'
 import { CheckoutModal } from './components/CheckoutModal'
 import { AuthModal } from './components/AuthModal'
 import { AdminStudio } from './components/AdminStudio'
+import { AddNotice, type AddNoticeData } from './components/AddNotice'
 import {
   BrandRoadmap,
   ContactPage,
@@ -76,6 +77,7 @@ export default function App() {
   const [catMenuOpen, setCatMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 120, left: 16 })
   const catBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [addNotice, setAddNotice] = useState<AddNoticeData | null>(null)
   const [toast, setToast] = useState('')
 
   const toggleCatMenu = () => {
@@ -192,6 +194,22 @@ export default function App() {
     }, 60)
   }
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const authErr = params.get('auth_error')
+    const authOk = params.get('auth_success')
+    if (authErr === 'google_not_configured') {
+      showToast('Đăng nhập Google chưa cấu hình GOOGLE_CLIENT_ID / SECRET trên server.')
+      window.history.replaceState({}, '', window.location.pathname)
+    } else if (authErr) {
+      showToast('Không thể đăng nhập bằng Google. Vui lòng thử lại.')
+      window.history.replaceState({}, '', window.location.pathname)
+    } else if (authOk === 'google') {
+      showToast('Đăng nhập Google thành công!')
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+  }, [])
+
   const addToCart = async (productId: string, qty = 1, bypassCheck = false) => {
     if (!user && !bypassCheck) {
       setLoginPrompt({ productId, qty })
@@ -203,7 +221,19 @@ export default function App() {
         body: JSON.stringify({ productId, qty }),
       })
       setCart(res)
-      showToast('Đã thêm sản phẩm vào giỏ hàng.')
+      const matched =
+        products.find((p) => p._id === productId) ||
+        hotDeals.find((p) => p._id === productId) ||
+        res.items.find((i) => i.productId === productId)
+      if (matched) {
+        setAddNotice({
+          id: Date.now(),
+          product: { name: matched.name, image: matched.image },
+          target: 'cart',
+        })
+      } else {
+        showToast('Đã thêm sản phẩm vào giỏ hàng.')
+      }
     } catch (e: any) {
       showToast(e.message)
     }
@@ -365,7 +395,7 @@ export default function App() {
             <button className="icon-pill hide-mobile" onClick={loadMyOrders}>
               Đơn hàng
             </button>
-            <button className="icon-pill" onClick={() => setCartOpen(true)}>
+            <button className="icon-pill" data-fly-target="cart" onClick={() => setCartOpen(true)}>
               <ShoppingBag size={16} />
               <span className="hide-mobile">Giỏ</span>
               {cart.totalQty > 0 && <span className="badge-count">{cart.totalQty}</span>}
@@ -1043,6 +1073,7 @@ export default function App() {
         </div>
       )}
 
+      {addNotice && <AddNotice notice={addNotice} setNotice={setAddNotice} />}
       {toast && <div className="toast">{toast}</div>}
     </>
   )

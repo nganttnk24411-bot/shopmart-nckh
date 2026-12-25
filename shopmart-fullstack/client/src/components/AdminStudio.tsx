@@ -2,14 +2,18 @@ import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   BarChart3,
+  Bot,
   Copy,
   Download,
+  History,
   Package,
   QrCode,
   RefreshCw,
+  Settings,
   ShoppingBag,
   Sparkles,
   Tag,
+  Zap,
 } from 'lucide-react'
 import {
   Bar,
@@ -24,7 +28,7 @@ import {
 import { api, money } from '../api'
 import type { Order, PricingConfig, PricingSuggestion, Product } from '../types'
 
-type AdminTab = 'overview' | 'pricing' | 'products' | 'orders' | 'qr'
+type AdminTab = 'overview' | 'pricing' | 'products' | 'orders' | 'history' | 'settings' | 'qr'
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Chờ xác nhận',
@@ -48,7 +52,9 @@ export function AdminStudio({
   const [mlSource, setMlSource] = useState<string>('fallback')
   const [products, setProducts] = useState<Product[]>([])
   const [orders, setOrders] = useState<Order[]>([])
+  const [histories, setHistories] = useState<any[]>([])
   const [orderSourceFilter, setOrderSourceFilter] = useState<'all' | 'real' | 'seed'>('all')
+  const [lastAutoRun, setLastAutoRun] = useState<string>('')
   const [busy, setBusy] = useState(false)
 
   const storeUrl = window.location.origin
@@ -77,6 +83,11 @@ export function AdminStudio({
     setOrders(res.orders || [])
   }
 
+  const loadHistories = async () => {
+    const res = await api('/admin/pricing/histories')
+    setHistories(res.histories || [])
+  }
+
   useEffect(() => {
     loadOverview().catch((e) => onToast(e.message))
   }, [])
@@ -85,6 +96,7 @@ export function AdminStudio({
     if (tab === 'pricing') loadSuggestions().catch((e) => onToast(e.message))
     if (tab === 'products') loadProducts().catch((e) => onToast(e.message))
     if (tab === 'orders') loadOrders(orderSourceFilter).catch((e) => onToast(e.message))
+    if (tab === 'history') loadHistories().catch((e) => onToast(e.message))
   }, [tab, orderSourceFilter])
 
   const saveConfigAndPreview = async (patch: Partial<PricingConfig>) => {
@@ -93,7 +105,7 @@ export function AdminStudio({
     setConfig(next)
     try {
       await api('/admin/pricing/config', { method: 'PATCH', body: JSON.stringify(patch) })
-      await loadSuggestions()
+      if (tab === 'pricing') await loadSuggestions()
     } catch (e: any) {
       onToast(e.message)
     }
@@ -106,7 +118,26 @@ export function AdminStudio({
         method: 'POST',
         body: JSON.stringify({}),
       })
-      onToast(`Đã áp dụng giá động Model V4 cho ${res.updatedCount} sản phẩm (lưu MongoDB)!`)
+      onToast(`Đã áp dụng giá động cho ${res.updatedCount} sản phẩm (lưu MongoDB)!`)
+      await Promise.all([loadSuggestions(), loadOverview()])
+    } catch (e: any) {
+      onToast(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runAutoDynamicPricingNow = async () => {
+    setBusy(true)
+    try {
+      const res = await api<{ updatedCount: number; totalChecked: number; source: string; at: string }>(
+        '/admin/pricing/auto-run',
+        { method: 'POST', body: JSON.stringify({}) }
+      )
+      setLastAutoRun(new Date(res.at).toLocaleString('vi-VN'))
+      onToast(
+        `Chạy tự động V4-G xong: cập nhật ${res.updatedCount}/${res.totalChecked} sản phẩm (${res.source === 'ml' ? 'Python ML' : 'Fallback'})!`
+      )
       await Promise.all([loadSuggestions(), loadOverview()])
     } catch (e: any) {
       onToast(e.message)
@@ -137,13 +168,13 @@ export function AdminStudio({
             S
           </div>
           <div>
-            <div style={{ fontWeight: 800, color: '#fff', fontSize: 15 }}>ShopMart Admin</div>
-            <div style={{ fontSize: 11, color: '#9ec4b4' }}>Pricing Studio V4</div>
+            <div style={{ fontWeight: 800, color: '#fff', fontSize: 15 }}>ShopMart Studio</div>
+            <div style={{ fontSize: 11, color: '#9ec4b4' }}>Admin · Model V4-G</div>
           </div>
         </div>
 
         <button className={`admin-nav-btn ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
-          <BarChart3 size={16} /> Tổng quan & Model V4
+          <BarChart3 size={16} /> Tổng quan
         </button>
         <button className={`admin-nav-btn ${tab === 'pricing' ? 'active' : ''}`} onClick={() => setTab('pricing')}>
           <Tag size={16} /> Định giá động
@@ -153,6 +184,12 @@ export function AdminStudio({
         </button>
         <button className={`admin-nav-btn ${tab === 'orders' ? 'active' : ''}`} onClick={() => setTab('orders')}>
           <ShoppingBag size={16} /> Đơn hàng
+        </button>
+        <button className={`admin-nav-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
+          <History size={16} /> Lịch sử giá
+        </button>
+        <button className={`admin-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+          <Settings size={16} /> Cài đặt
         </button>
         <button className={`admin-nav-btn ${tab === 'qr' ? 'active' : ''}`} onClick={() => setTab('qr')}>
           <QrCode size={16} /> Link & Mã QR thật
@@ -170,9 +207,9 @@ export function AdminStudio({
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0, fontSize: 22 }}>Tổng quan Hệ thống & Kết quả Model V4</h1>
+                <h1 style={{ margin: 0, fontSize: 22 }}>Tổng quan Hệ thống & Model V4-G</h1>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-muted)' }}>
-                  Tách bạch rõ dữ liệu mẫu khởi tạo (<code>isSeed: true</code>) và dữ liệu khách thật thao tác qua link/QR (<code>isSeed: false</code>).
+                  Tách bạch rõ dữ liệu mẫu khởi tạo (<code>isSeed: true</code>) và dữ liệu khách thật qua link/QR (<code>isSeed: false</code>).
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -192,7 +229,7 @@ export function AdminStudio({
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="kpi-label">Sản phẩm đang bán</div>
                 <div className="kpi-val">{overview?.kpi?.totalProducts ?? 0}</div>
-                <div className="kpi-sub">DummyJSON (MIT License) · {overview?.kpi?.lowStockCount ?? 0} sắp hết</div>
+                <div className="kpi-sub">DummyJSON (MIT) · {overview?.kpi?.lowStockCount ?? 0} sắp hết hàng</div>
               </div>
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="kpi-label">Đơn hàng (Khách thật / Tổng)</div>
@@ -204,7 +241,7 @@ export function AdminStudio({
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="kpi-label">Sự kiện hành vi NCKH (Thật)</div>
                 <div className="kpi-val">{overview?.kpi?.realEventsCount ?? 0}</div>
-                <div className="kpi-sub">Seed nền: {overview?.kpi?.seedEventsCount ?? 0} bản ghi</div>
+                <div className="kpi-sub">Seed mẫu: {overview?.kpi?.seedEventsCount ?? 0} bản ghi</div>
               </div>
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="kpi-label">Tổng doanh thu (gồm Seed)</div>
@@ -270,15 +307,15 @@ export function AdminStudio({
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0, fontSize: 22 }}>Studio Định giá động (Model V4)</h1>
+                <h1 style={{ margin: 0, fontSize: 22 }}>Studio Định giá động (Model V4-G)</h1>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-muted)' }}>
                   Nguồn tính toán:{' '}
                   <span className={`tag ${mlSource === 'ml' ? 'green' : 'amber'}`}>
-                    {mlSource === 'ml' ? 'Python FastAPI ML (Online)' : 'Rule Fallback (An toàn khi ML tắt)'}
+                    {mlSource === 'ml' ? 'Python FastAPI V4-G (Henry pricing_core)' : 'Rule Fallback (An toàn khi ML tắt)'}
                   </span>
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button className="btn btn-outline btn-sm" onClick={loadSuggestions}>
                   <RefreshCw size={14} /> Tính lại
                 </button>
@@ -288,7 +325,45 @@ export function AdminStudio({
               </div>
             </div>
 
+            {/* AUTO DYNAMIC PRICING BAR (Yêu cầu mới của nhóm) */}
+            <div className="auto-price-banner">
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                <div className="trust-icon" style={{ background: '#134e3a', color: '#fff' }}>
+                  <Bot size={20} />
+                </div>
+                <div>
+                  <strong style={{ fontSize: 14.5, display: 'block' }}>
+                    Định giá động TỰ ĐỘNG (Model V4-G: greedyAW + PN-KM)
+                  </strong>
+                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                    Không cần kéo tay — hệ thống tự đọc tồn kho, độ co giãn γ và cập nhật giá an toàn kèm lý do vào MongoDB.
+                    {lastAutoRun ? ` · Chạy gần nhất: ${lastAutoRun}` : ''}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`switch-btn ${config.autoUpdate ? 'on' : ''}`}
+                  onClick={() => saveConfigAndPreview({ autoUpdate: !config.autoUpdate })}
+                >
+                  {config.autoUpdate ? 'Tự động: ĐANG BẬT' : 'Tự động: ĐANG TẮT'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={runAutoDynamicPricingNow}
+                >
+                  <Zap size={14} /> {busy ? 'Đang chạy V4-G...' : 'Chạy tự động ngay'}
+                </button>
+              </div>
+            </div>
+
             <div className="panel">
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 10 }}>
+                TINH CHỈNH THỦ CÔNG (TÙY CHỌN)
+              </div>
               <div className="slider-grid">
                 <div className="slider-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
@@ -370,7 +445,7 @@ export function AdminStudio({
                       <th>Danh mục</th>
                       <th>Tồn</th>
                       <th>Giá hiện tại</th>
-                      <th>Gợi ý Model V4</th>
+                      <th>Gợi ý Model V4-G</th>
                       <th>Thay đổi</th>
                       <th>γ</th>
                       <th>Nhập kho (PN-KM)</th>
@@ -393,7 +468,7 @@ export function AdminStudio({
                         <td>{s.gammaUsed}</td>
                         <td>{s.restockQty !== undefined ? `+${s.restockQty}` : '—'}</td>
                         <td style={{ fontSize: 12, color: 'var(--ink-muted)', minWidth: 240, lineHeight: 1.45 }}>
-                          {s.explanation || 'Theo công thức Model V4 (G-AW)'}
+                          {s.explanation || 'Theo công thức Model V4-G (greedyAW + PN-KM)'}
                         </td>
                       </tr>
                     ))}
@@ -503,11 +578,113 @@ export function AdminStudio({
           </div>
         )}
 
+        {tab === 'history' && (
+          <div className="panel">
+            <h3>Lịch sử thay đổi giá động ({histories.length})</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Thời gian</th>
+                    <th>Sản phẩm</th>
+                    <th>Giá cũ</th>
+                    <th>Giá mới</th>
+                    <th>%</th>
+                    <th>Phiên bản</th>
+                    <th>Lý do ghi nhận</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {histories.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: 24 }}>
+                        Chưa có đợt đổi giá nào. Hãy vào tab <strong>Định giá động</strong> và bấm <strong>Chạy tự động ngay</strong>!
+                      </td>
+                    </tr>
+                  ) : (
+                    histories.map((h) => (
+                      <tr key={h._id}>
+                        <td style={{ fontSize: 12 }}>{new Date(h.at).toLocaleString('vi-VN')}</td>
+                        <td><strong>{h.productName}</strong><div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{h.sku}</div></td>
+                        <td>{money(h.oldPrice)}</td>
+                        <td style={{ color: 'var(--brand)', fontWeight: 700 }}>{money(h.newPrice)}</td>
+                        <td><span className={`tag ${h.deltaPct > 0 ? 'green' : 'amber'}`}>{h.deltaPct > 0 ? `+${h.deltaPct}%` : `${h.deltaPct}%`}</span></td>
+                        <td><code>{h.modelVersion}</code></td>
+                        <td style={{ fontSize: 12, color: 'var(--ink-muted)', minWidth: 220 }}>{h.reason}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'settings' && config && (
+          <div className="panel" style={{ maxWidth: 680 }}>
+            <h3>Cài đặt cửa hàng & Lớp an toàn định giá</h3>
+            <div className="form-stack">
+              <div className="form-row-2">
+                <div className="field">
+                  <label>Tên cửa hàng</label>
+                  <input
+                    value={config.storeName}
+                    onChange={(e) => setConfig({ ...config, storeName: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Hotline</label>
+                  <input
+                    value={config.hotline}
+                    onChange={(e) => setConfig({ ...config, hotline: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="form-row-2">
+                <div className="field">
+                  <label>Mức giảm tối đa (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={config.minDiscountPct}
+                    onChange={(e) => setConfig({ ...config, minDiscountPct: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Mức tăng tối đa (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={config.maxIncreasePct}
+                    onChange={(e) => setConfig({ ...config, maxIncreasePct: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  saveConfigAndPreview({
+                    storeName: config.storeName,
+                    hotline: config.hotline,
+                    minDiscountPct: config.minDiscountPct,
+                    maxIncreasePct: config.maxIncreasePct,
+                  })
+                  onToast('Đã lưu cài đặt hệ thống!')
+                }}
+              >
+                Lưu cài đặt
+              </button>
+            </div>
+          </div>
+        )}
+
         {tab === 'qr' && (
           <div className="panel" style={{ maxWidth: 640 }}>
             <h3>Chia sẻ Link & Mã QR cho khách hàng thật</h3>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 0 }}>
-              Sau khi deploy Frontend lên <strong>Vercel</strong>, mọi khách hàng quét mã QR này trên điện thoại sẽ truy cập thẳng cửa hàng thật — thao tác xem/thêm giỏ/đặt đơn đều lưu vào <strong>MongoDB Atlas</strong> với cờ <code>isSeed: false</code>.
+              Mọi khách hàng quét mã QR này trên điện thoại sẽ truy cập thẳng cửa hàng thật — thao tác xem/thêm giỏ/đặt đơn đều lưu vào <strong>MongoDB Atlas</strong> với cờ <code>isSeed: false</code>.
             </p>
             <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>
               <img
@@ -534,11 +711,6 @@ export function AdminStudio({
                     <Copy size={14} /> Copy
                   </button>
                 </div>
-                <ul style={{ fontSize: 12.5, color: 'var(--ink-muted)', paddingLeft: 18, marginTop: 14, lineHeight: 1.65 }}>
-                  <li>Database: MongoDB Atlas (M0 Replica Set miễn phí).</li>
-                  <li>Backend + ML: Render (Express 5 + FastAPI Model V4).</li>
-                  <li>Frontend: Vercel (proxy <code>/api/*</code> cho cookie HttpOnly chạy ổn định trên iOS Safari).</li>
-                </ul>
               </div>
             </div>
           </div>

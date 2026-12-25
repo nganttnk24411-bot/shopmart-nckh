@@ -90,6 +90,7 @@ export async function callMlPrice(product, config) {
         inventory_weight: config?.inventoryWeight ?? 1.0,
         sensitivity: config?.sensitivity ?? 1.0,
         window_days: config?.windowDays ?? 42,
+        sold_count: product.soldCount ?? 20,
       }),
     })
     if (!res.ok) throw new Error(`ML HTTP ${res.status}`)

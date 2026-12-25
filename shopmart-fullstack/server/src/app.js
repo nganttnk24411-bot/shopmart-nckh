@@ -1,4 +1,5 @@
 import express from 'express'
+import crypto from 'node:crypto'
 import helmet from 'helmet'
 import cors from 'cors'
 import rateLimit from 'express-rate-limit'
@@ -189,6 +190,126 @@ export function createApp({ mongoClient = null, enableRateLimit = true } = {}) {
   })
 
   // ================= AUTH =================
+  app.get('/api/v1/auth/providers', (_req, res) => {
+    res.json({
+      google: Boolean(env.googleClientId && env.googleClientSecret),
+    })
+  })
+
+  app.get('/api/v1/auth/google', (req, res) => {
+    if (!env.googleClientId || !env.googleClientSecret) {
+      return res.redirect(`${env.clientOrigin.split(',')[0].trim()}/?auth_error=google_not_configured`)
+    }
+    const state = crypto.randomBytes(20).toString('hex')
+    req.session.oauthState = state
+    const redirectUri =
+      env.googleRedirectUri ||
+      `${req.protocol}://${req.get('host')}/api/v1/auth/google/callback`
+    const params = new URLSearchParams({
+      client_id: env.googleClientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    })
+    return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`)
+  })
+
+  app.get('/api/v1/auth/google/callback', async (req, res) => {
+    const clientBase = env.clientOrigin.split(',')[0].trim()
+    try {
+      const { code, state } = req.query
+      if (!code || !state || state !== req.session.oauthState) {
+        return res.redirect(`${clientBase}/?auth_error=invalid_oauth_state`)
+      }
+      delete req.session.oauthState
+
+      const redirectUri =
+        env.googleRedirectUri ||
+        `${req.protocol}://${req.get('host')}/api/v1/auth/google/callback`
+
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code: String(code),
+          client_id: env.googleClientId,
+          client_secret: env.googleClientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      })
+      if (!tokenRes.ok) {
+        return res.redirect(`${clientBase}/?auth_error=google_token_failed`)
+      }
+      const tokenData = await tokenRes.json()
+      const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      })
+      if (!userInfoRes.ok) {
+        return res.redirect(`${clientBase}/?auth_error=google_profile_failed`)
+      }
+      const profile = await userInfoRes.json()
+      if (!profile.email || profile.email_verified === false) {
+        return res.redirect(`${clientBase}/?auth_error=google_email_unverified`)
+      }
+
+      const normEmail = String(profile.email).toLowerCase().trim()
+      let user = await User.findOne({ email: normEmail })
+      if (!user) {
+        const randomHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10)
+        user = await User.create({
+          name: String(profile.name || normEmail.split('@')[0]).trim(),
+          email: normEmail,
+          passwordHash: randomHash,
+          role: 'buyer',
+          status: 'active',
+          isSeed: false,
+        })
+      }
+      if (user.status !== 'active') {
+        return res.redirect(`${clientBase}/?auth_error=account_locked`)
+      }
+
+      const guestOwner = `sess:${req.sessionID}`
+      await new Promise((resolve, reject) =>
+        req.session.regenerate((err) => (err ? reject(err) : resolve()))
+      )
+      req.session.userId = String(user._id)
+      const csrfToken = ensureCsrfToken(req)
+
+      const guestCart = await Cart.findOne({ ownerKey: guestOwner })
+      if (guestCart?.items?.length) {
+        const userCart = await Cart.findOne({ ownerKey: `user:${user._id}` })
+        const map = new Map()
+        for (const it of [...(userCart?.items || []), ...guestCart.items]) {
+          const k = String(it.productId)
+          map.set(k, Math.min(99, (map.get(k) || 0) + it.qty))
+        }
+        await Cart.findOneAndUpdate(
+          { ownerKey: `user:${user._id}` },
+          {
+            userId: user._id,
+            items: Array.from(map.entries()).map(([productId, qty]) => ({ productId, qty })),
+          },
+          { upsert: true }
+        )
+        await guestCart.deleteOne()
+      }
+
+      res.cookie('XSRF-TOKEN', csrfToken, {
+        httpOnly: false,
+        sameSite: 'lax',
+        secure: env.isProd,
+        path: '/',
+      })
+      return res.redirect(`${clientBase}/?auth_success=google`)
+    } catch {
+      return res.redirect(`${clientBase}/?auth_error=google_callback_error`)
+    }
+  })
+
   app.get('/api/v1/auth/csrf', (req, res) => {
     const token = ensureCsrfToken(req)
     res.json({ csrfToken: token, user: req.user })
@@ -1153,6 +1274,66 @@ export function createApp({ mongoClient = null, enableRateLimit = true } = {}) {
         await PriceHistory.insertMany(histories)
       }
       res.json({ ok: true, updatedCount })
+    } catch (err) {
+      next(err)
+    }
+  })
+
+  app.post('/api/v1/admin/pricing/auto-run', requireAdmin, async (req, res, next) => {
+    try {
+      const cfg = await getGlobalConfig()
+      const products = await Product.find({ status: 'active' })
+      let updatedCount = 0
+      let sourceUsed = 'fallback'
+      const histories = []
+
+      for (const p of products) {
+        const pred = await callMlPrice(p.toObject(), cfg)
+        sourceUsed = pred.source
+        if (pred.suggestedPrice !== p.currentPrice) {
+          histories.push({
+            productId: p._id,
+            sku: p.sku,
+            productName: p.name,
+            oldPrice: p.currentPrice,
+            newPrice: pred.suggestedPrice,
+            deltaPct: pred.deltaPct,
+            reason: `[Tự động V4-G] ${pred.explanation || pred.modelVersion}`,
+            modelVersion: pred.modelVersion,
+            actorId: req.user._id,
+          })
+          p.currentPrice = pred.suggestedPrice
+          await p.save()
+          updatedCount++
+        }
+      }
+      if (histories.length) {
+        await PriceHistory.insertMany(histories)
+      }
+      await AuditLog.create({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'AUTO_DYNAMIC_PRICING_RUN',
+        targetType: 'PricingConfig',
+        targetId: 'global',
+        after: { updatedCount, totalChecked: products.length, source: sourceUsed },
+      })
+      res.json({
+        ok: true,
+        updatedCount,
+        totalChecked: products.length,
+        source: sourceUsed,
+        at: new Date().toISOString(),
+      })
+    } catch (err) {
+      next(err)
+    }
+  })
+
+  app.get('/api/v1/admin/pricing/histories', requireAdmin, async (_req, res, next) => {
+    try {
+      const histories = await PriceHistory.find().sort({ at: -1 }).limit(80).lean()
+      res.json({ histories })
     } catch (err) {
       next(err)
     }

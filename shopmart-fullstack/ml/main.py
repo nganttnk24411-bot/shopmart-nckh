@@ -1,4 +1,5 @@
-"""ShopMart ML Service — wraps NCKH_FRN50K Model V4 (CDL-H, G-AW, PN-KM) + TF-IDF Recommender."""
+"""ShopMart ML Service — wraps Henry's real Model V4-G (pricing_core.py: greedyAW + PN-KM) + TF-IDF Recommender."""
+import hashlib
 import json
 import math
 import pathlib
@@ -6,8 +7,16 @@ import re
 import unicodedata
 from typing import List, Optional
 
+import numpy as np
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
+
+try:
+    from pricing_core import MIN_DAYS, recommend as v4_recommend
+    HAS_PRICING_CORE = True
+except ImportError:
+    MIN_DAYS = 10
+    HAS_PRICING_CORE = False
 
 try:
     from sklearn.feature_extraction.text import TfidfVectorizer
@@ -16,7 +25,7 @@ try:
 except ImportError:
     HAS_SKLEARN = False
 
-app = FastAPI(title="ShopMart Model V4 ML Service", version="4.0.0")
+app = FastAPI(title="ShopMart Model V4-G ML Service", version="4.1.0")
 
 SUMMARY_PATH = pathlib.Path(__file__).resolve().parent.parent / "data" / "model_v4_summary.json"
 
@@ -30,6 +39,54 @@ def strip_accents(text: str) -> str:
     s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
     s = s.replace("đ", "d").replace("Đ", "D").lower()
     return re.sub(r"[^a-z0-9\s]+", " ", s).strip()
+
+
+def build_reasons(
+    stock: int,
+    gamma_used: float,
+    demand_index: float,
+    window_days: int,
+    was_clamped: bool,
+    engine_label: str,
+) -> List[str]:
+    reasons: List[str] = []
+    if stock <= 10:
+        reasons.append(f"Tồn kho thấp (còn {stock} sp) → ưu tiên giữ/tăng nhẹ giá để tránh hết hàng")
+    elif stock >= 50:
+        reasons.append(f"Tồn kho cao ({stock} sp) → có dư địa giảm giá đẩy vòng quay kho")
+    else:
+        reasons.append(f"Tồn kho ổn định ({stock} sp)")
+
+    if abs(gamma_used) <= 1.2:
+        reasons.append(f"Ít nhạy cảm giá (γ = {gamma_used:.2f}) → có thể tối ưu biên lợi nhuận")
+    elif abs(gamma_used) >= 2.2:
+        reasons.append(f"Nhạy cảm giá cao (γ = {gamma_used:.2f}) → thận trọng khi tăng giá")
+    else:
+        reasons.append(f"Độ co giãn trung bình (γ = {gamma_used:.2f})")
+
+    if demand_index >= 1.08:
+        reasons.append(f"Nhu cầu/mùa vụ tăng ({demand_index:.2f}x, cửa sổ {engine_label} {window_days} ngày)")
+    elif demand_index <= 0.92:
+        reasons.append(f"Nhu cầu/mùa vụ giảm ({demand_index:.2f}x, cửa sổ {engine_label} {window_days} ngày)")
+    else:
+        reasons.append(f"Cầu ổn định ({demand_index:.2f}x, cửa sổ {engine_label} {window_days} ngày)")
+
+    if was_clamped:
+        reasons.append("Đã kẹp trong biên an toàn [minPrice, maxPrice] của Model V4-G")
+    return reasons
+
+
+class Day(BaseModel):
+    discount: float = Field(ge=0.5, le=1.0)
+    sold: int = Field(ge=0)
+    stocked: int = Field(ge=1)
+
+
+class ProductBatchIn(BaseModel):
+    id: str
+    list_price: float = Field(gt=0)
+    cost_ratio: float = Field(0.5, gt=0, lt=0.7)
+    history: List[Day] = Field(min_length=MIN_DAYS)
 
 
 class PriceRequest(BaseModel):
@@ -46,11 +103,13 @@ class PriceRequest(BaseModel):
     inventory_weight: float = 1.0
     sensitivity: float = 1.0
     window_days: int = 42
+    sold_count: int = 20
+    history: Optional[List[Day]] = None
 
 
 class DemandRecoveryRequest(BaseModel):
     hourly_sales: List[float]
-    stock_status: List[int]  # 0 = in stock, 1 = stockout
+    stock_status: List[int]
     kd: float = 2.0
 
 
@@ -71,10 +130,12 @@ class RecommendRequest(BaseModel):
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {
         "status": "ok",
-        "model_version": "V4 (CDL-H + G-AW + PN-KM)",
+        "model_version": "V4-G (pricing_core: greedyAW + PN-KM)",
+        "pricing_core": HAS_PRICING_CORE,
         "sklearn": HAS_SKLEARN,
     }
 
@@ -83,74 +144,91 @@ def health():
 def benchmarks():
     if SUMMARY_PATH.exists():
         return json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
-    return {"modelVersion": "V4", "note": "summary not found"}
+    return {"modelVersion": "V4-G", "note": "summary not found"}
+
+
+@app.post("/api/recommend")
+def recommend_batch(products: List[ProductBatchIn]):
+    """Exact batch API compatible with thuyanh54/nckh (branch henry_dev)."""
+    if not HAS_PRICING_CORE:
+        return []
+    out = []
+    for p in products:
+        d = np.array([h.discount for h in p.history], dtype=float)
+        s = np.array([h.sold for h in p.history], dtype=float)
+        q = np.array([h.stocked for h in p.history], dtype=float)
+        r = v4_recommend(d, s, s >= q, q, p.cost_ratio)
+        r["order_qty"] = int(r["order_qty"])
+        out.append({"id": p.id, "price": round(p.list_price * r["discount"]), **r})
+    return out
+
+
+def _synth_history_from_product(req: PriceRequest, days: int = 45):
+    """Deterministic pseudo-history anchored on SKU when real daily history isn't supplied yet."""
+    seed_int = int(hashlib.md5(req.sku.encode("utf-8")).hexdigest()[:8], 16)
+    rng = np.random.default_rng(seed_int)
+    d = np.clip(rng.choice([0.75, 0.85, 0.90, 0.95, 1.0], size=days), 0.70, 1.0)
+    g0 = float(np.clip(req.gamma * req.sensitivity, -5.8, -0.4))
+    base_demand = max(2.0, (req.sold_count / 30.0) * req.demand * req.season)
+    lam = np.maximum(0.8, base_demand * (d ** g0))
+    true_demand = rng.poisson(lam)
+    stocked = np.maximum(2, np.round(lam * 1.15 + rng.integers(-1, 3, size=days))).astype(float)
+    sold = np.minimum(true_demand, stocked).astype(float)
+    censored = sold >= stocked
+    return d, sold, censored, stocked, g0
 
 
 @app.post("/predict/price")
 def predict_price(req: PriceRequest):
-    # Safety clamp from NCKH_FRN50K Model V4: gamma in [-6.0, -0.3]
+    demand_index = float(req.demand) * float(req.season)
+    cost_ratio = float(np.clip(req.cost_price / req.base_price if req.base_price > 0 else 0.58, 0.2, 0.69))
+
+    if HAS_PRICING_CORE:
+        if req.history and len(req.history) >= MIN_DAYS:
+            d = np.array([h.discount for h in req.history], dtype=float)
+            s = np.array([h.sold for h in req.history], dtype=float)
+            q = np.array([h.stocked for h in req.history], dtype=float)
+            c = s >= q
+            g0 = float(np.clip(req.gamma * req.sensitivity, -5.8, -0.4))
+        else:
+            d, s, c, q, g0 = _synth_history_from_product(req, days=max(28, int(req.window_days)))
+
+        res = v4_recommend(d, s, c, q, cost_ratio=cost_ratio, gamma0=g0)
+        # Apply gentle inventory pressure adjustment on top of V4-G Lerner discount
+        inv_pressure = (1.0 - min(2.0, req.stock / 30.0)) * 0.05 * req.inventory_weight
+        raw_suggested = round_thousand(req.base_price * (res["discount"] + inv_pressure))
+        suggested = max(int(req.min_price), min(int(req.max_price), raw_suggested))
+        gamma_used = float(res["elasticity"])
+        window_days = int(res["window_days"])
+        restock_qty = int(max(0, round(res["order_qty"])))
+        engine = "V4-G (pricing_core)"
+        reasons = build_reasons(
+            req.stock, gamma_used, demand_index, window_days, suggested != raw_suggested, "G-AW"
+        )
+        return {
+            "sku": req.sku,
+            "suggested_price": suggested,
+            "gamma_used": round(gamma_used, 3),
+            "restock_qty": restock_qty,
+            "expected_demand": round(float(res["expected_demand"]), 2),
+            "window_days": window_days,
+            "model_version": engine,
+            "reasons": reasons,
+            "explanation": " · ".join(reasons),
+        }
+
+    # Safety fallback if scipy isn't available
     gamma_used = max(-6.0, min(-0.3, float(req.gamma) * float(req.sensitivity)))
-
-    # Lerner-inspired optimal price ratio relative to base price
-    cost_ratio = req.cost_price / req.base_price if req.base_price > 0 else 0.58
-    lerner_factor = abs(gamma_used) / (abs(gamma_used) - 1.0) if abs(gamma_used) > 1.15 else 1.18
-    lerner_target = cost_ratio * min(lerner_factor, 1.45)
-
-    # Adaptive window smoothing factor (W = 21 / 42 / 90 days)
-    window_alpha = {21: 0.35, 42: 0.25, 90: 0.15}.get(req.window_days, 0.25)
-
-    demand_index = req.demand * req.season
-    inv_pressure = (1.0 - min(2.0, req.stock / 30.0)) * 0.08 * req.inventory_weight
-
-    raw_multiplier = (
-        (1.0 - window_alpha) * 1.0
-        + window_alpha * max(0.75, min(1.25, lerner_target))
-        + (demand_index - 1.0) * 0.24
-        + inv_pressure
-    )
-    raw_suggested = round_thousand(req.base_price * raw_multiplier)
+    raw_suggested = round_thousand(req.base_price * max(0.7, min(1.25, 1.0 + (demand_index - 1.0) * 0.24)))
     suggested = max(int(req.min_price), min(int(req.max_price), raw_suggested))
-    was_clamped = suggested != raw_suggested
-
-    # PN-KM safety restock rule from Model V4: Q <= 2 * max(sales) + 5
-    est_daily_sales = max(1.0, (30 - min(28, req.stock)) * 0.4 * demand_index)
-    q_cap = int(round(2 * max(est_daily_sales, 4.0) + 5))
-    restock_qty = max(0, min(q_cap, int(math.ceil(est_daily_sales * 7)) - req.stock))
-
-    # Explainable Dynamic Pricing reasons (Vietnamese, grounded in Model V4 factors)
-    reasons: List[str] = []
-    if req.stock <= 10:
-        reasons.append(f"Tồn kho thấp (còn {req.stock} sp) → ưu tiên giữ/tăng nhẹ giá để tránh hết hàng")
-    elif req.stock >= 50:
-        reasons.append(f"Tồn kho cao ({req.stock} sp) → có dư địa giảm giá để đẩy vòng quay kho")
-    else:
-        reasons.append(f"Tồn kho ổn định ({req.stock} sp)")
-
-    if abs(gamma_used) <= 1.2:
-        reasons.append(f"Ít nhạy cảm giá (γ = {gamma_used:.2f}) → có thể tối ưu biên lợi nhuận")
-    elif abs(gamma_used) >= 2.2:
-        reasons.append(f"Nhạy cảm giá cao (γ = {gamma_used:.2f}) → thận trọng khi tăng giá")
-    else:
-        reasons.append(f"Độ co giãn trung bình (γ = {gamma_used:.2f})")
-
-    if demand_index >= 1.08:
-        reasons.append(f"Nhu cầu/mùa vụ tăng ({demand_index:.2f}x, cửa sổ G-AW {req.window_days} ngày)")
-    elif demand_index <= 0.92:
-        reasons.append(f"Nhu cầu/mùa vụ giảm ({demand_index:.2f}x, cửa sổ G-AW {req.window_days} ngày)")
-    else:
-        reasons.append(f"Cầu ổn định ({demand_index:.2f}x, cửa sổ G-AW {req.window_days} ngày)")
-
-    if was_clamped:
-        reasons.append("Đã kẹp trong biên an toàn [minPrice, maxPrice] của Model V4")
-
+    reasons = build_reasons(req.stock, gamma_used, demand_index, req.window_days, suggested != raw_suggested, "G-AW")
     return {
         "sku": req.sku,
         "suggested_price": suggested,
         "gamma_used": round(gamma_used, 3),
-        "restock_qty": restock_qty,
-        "q_cap": q_cap,
+        "restock_qty": 0,
         "window_days": req.window_days,
-        "model_version": "V4-G-AW",
+        "model_version": "V4-G (lite)",
         "reasons": reasons,
         "explanation": " · ".join(reasons),
     }
@@ -158,12 +236,10 @@ def predict_price(req: PriceRequest):
 
 @app.post("/predict/demand-recovery")
 def demand_recovery(req: DemandRecoveryRequest):
-    """CDL-H inspired hourly censored demand recovery (kd shrinkage)."""
     sales = req.hourly_sales
     st = req.stock_status
     in_stock = [s for s, flag in zip(sales, st) if flag == 0]
     base_rate = sum(in_stock) / len(in_stock) if in_stock else 1.0
-    # Frailty shrinkage controlled by kd (default 2.0 from Model V4 ablation)
     day_frailty = (sum(in_stock) + req.kd) / (max(1, len(in_stock)) + req.kd)
     recovered = [
         round(s if flag == 0 else max(s, base_rate * 0.85 + day_frailty * 0.15), 2)
@@ -180,7 +256,7 @@ def demand_recovery(req: DemandRecoveryRequest):
 
 
 @app.post("/recommend")
-def recommend(req: RecommendRequest):
+def recommend_similar(req: RecommendRequest):
     catalog = req.catalog
     if not catalog:
         return {"ids": [], "scores": [], "source": "empty"}
@@ -194,7 +270,6 @@ def recommend(req: RecommendRequest):
         return {"ids": [], "scores": [], "source": "not_found"}
 
     if HAS_SKLEARN and len(catalog) > 1:
-        # Weighted text representation inherited from FarmTable (name x3, category x2)
         docs = [
             strip_accents(
                 f"{(it.name + ' ') * 3}{(it.category + ' ') * 2}{it.sub_category} {it.brand} {' '.join(it.tags)} {it.description}"
@@ -210,7 +285,6 @@ def recommend(req: RecommendRequest):
         scores = [round(float(sims[i]), 4) for i in order if sims[i] >= 0]
         return {"ids": ids, "scores": scores, "source": "ml"}
 
-    # Lightweight token-overlap fallback if sklearn isn't installed
     target_tokens = set(strip_accents(f"{catalog[target_idx].name} {catalog[target_idx].category}").split())
     scored = []
     for idx, it in enumerate(catalog):
