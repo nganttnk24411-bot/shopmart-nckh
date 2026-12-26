@@ -401,11 +401,22 @@ export default function App() {
               {cart.totalQty > 0 && <span className="badge-count">{cart.totalQty}</span>}
             </button>
             {user ? (
-              <button className="icon-pill" onClick={logout} title={`Đăng xuất (${user.email})`}>
-                <UserIcon size={15} />
-                <span className="hide-mobile">{user.name.split(' ').slice(-1)[0]}</span>
-                <LogOut size={14} />
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="icon-pill" style={{ cursor: 'default' }} title={user.email}>
+                  <UserIcon size={15} />
+                  <span className="hide-mobile">{user.name.split(' ').slice(-1)[0]}</span>
+                </span>
+                <button
+                  type="button"
+                  className="icon-pill"
+                  onClick={logout}
+                  title={`Đăng xuất (${user.email})`}
+                  style={{ color: '#b42318', borderColor: '#fecdca', background: '#fef3f2', fontWeight: 600 }}
+                >
+                  <LogOut size={14} />
+                  <span>Đăng xuất</span>
+                </button>
+              </div>
             ) : (
               <button className="icon-pill primary" onClick={() => setAuthModal({ open: true, tab: 'login' })}>
                 Đăng nhập
@@ -842,7 +853,7 @@ export default function App() {
               <Phone size={14} /> Hotline: 1800 1234 (Miễn phí)
             </p>
             <p style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <Mail size={14} /> support@shopmart.vn
+              <Mail size={14} /> shmilu2006@gmail.com
             </p>
           </div>
 
