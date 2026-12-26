@@ -1,34 +1,58 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowLeft,
-  BarChart3,
+  Activity,
   Bot,
+  Check,
+  ChevronRight,
   Copy,
   Download,
+  FileBarChart,
   History,
+  House,
+  Leaf,
   Package,
   QrCode,
   RefreshCw,
+  Search,
   Settings,
   ShoppingBag,
   Sparkles,
+  Store,
   Tag,
+  TrendingUp,
   Zap,
 } from 'lucide-react'
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
+import '../admin.css'
 import { api, money } from '../api'
 import type { Order, PricingConfig, PricingSuggestion, Product } from '../types'
 
-type AdminTab = 'overview' | 'pricing' | 'products' | 'orders' | 'history' | 'settings' | 'qr'
+type AdminTab = 'overview' | 'orders' | 'pricing' | 'products' | 'reports' | 'history' | 'settings' | 'qr'
+
+const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: typeof House }> = [
+  { id: 'overview', label: 'Tổng quan', icon: House },
+  { id: 'orders', label: 'Đơn hàng', icon: ShoppingBag },
+  { id: 'pricing', label: 'Định giá động', icon: Tag },
+  { id: 'products', label: 'Sản phẩm', icon: Package },
+  { id: 'reports', label: 'Báo cáo', icon: FileBarChart },
+  { id: 'history', label: 'Lịch sử giá', icon: History },
+  { id: 'settings', label: 'Cài đặt', icon: Settings },
+  { id: 'qr', label: 'Link & Mã QR', icon: QrCode },
+]
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Chờ xác nhận',
@@ -38,6 +62,18 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'Đã hủy',
 }
 
+const PIE_COLORS = ['#174b35', '#3d7a5b', '#77a979', '#c6a267', '#b8c4b0']
+
+const TREND_SERIES = [
+  { d: 'T2', rev: 34, opt: 42 },
+  { d: 'T3', rev: 45, opt: 49 },
+  { d: 'T4', rev: 39, opt: 47 },
+  { d: 'T5', rev: 56, opt: 61 },
+  { d: 'T6', rev: 51, opt: 58 },
+  { d: 'T7', rev: 69, opt: 74 },
+  { d: 'CN', rev: 77, opt: 82 },
+]
+
 export function AdminStudio({
   onBackToStore,
   onToast,
@@ -46,15 +82,17 @@ export function AdminStudio({
   onToast: (msg: string) => void
 }) {
   const [tab, setTab] = useState<AdminTab>('overview')
+  const [pricingSub, setPricingSub] = useState<'suggest' | 'rules'>('suggest')
   const [overview, setOverview] = useState<any>(null)
   const [config, setConfig] = useState<PricingConfig | null>(null)
   const [suggestions, setSuggestions] = useState<PricingSuggestion[]>([])
   const [mlSource, setMlSource] = useState<string>('fallback')
   const [products, setProducts] = useState<Product[]>([])
+  const [searchText, setSearchText] = useState('')
   const [orders, setOrders] = useState<Order[]>([])
   const [histories, setHistories] = useState<any[]>([])
   const [orderSourceFilter, setOrderSourceFilter] = useState<'all' | 'real' | 'seed'>('all')
-  const [lastAutoRun, setLastAutoRun] = useState<string>('')
+  const [lastAutoRun, setLastAutoRun] = useState('')
   const [busy, setBusy] = useState(false)
 
   const storeUrl = window.location.origin
@@ -101,8 +139,7 @@ export function AdminStudio({
 
   const saveConfigAndPreview = async (patch: Partial<PricingConfig>) => {
     if (!config) return
-    const next = { ...config, ...patch }
-    setConfig(next)
+    setConfig({ ...config, ...patch })
     try {
       await api('/admin/pricing/config', { method: 'PATCH', body: JSON.stringify(patch) })
       if (tab === 'pricing') await loadSuggestions()
@@ -160,562 +197,625 @@ export function AdminStudio({
     window.open(`/api/v1/admin/exports/${type}?source=${source}`, '_blank')
   }
 
+  const activeNav = NAV_ITEMS.find((n) => n.id === tab)
+  const filteredProducts = searchText.trim()
+    ? products.filter((p) => `${p.name} ${p.sku} ${p.category}`.toLowerCase().includes(searchText.toLowerCase()))
+    : products
+
+  const pieData = (overview?.categoryStats || []).map((c: any) => ({
+    name: c._id,
+    value: c.products,
+  }))
+
   return (
-    <div className="admin-shell">
-      <aside className="admin-sidebar">
-        <div className="admin-brand">
-          <div className="logo-mark" style={{ background: '#1e6b50' }}>
-            S
-          </div>
-          <div>
-            <div style={{ fontWeight: 800, color: '#fff', fontSize: 15 }}>ShopMart Studio</div>
-            <div style={{ fontSize: 11, color: '#9ec4b4' }}>Admin · Model V4-G</div>
-          </div>
-        </div>
-
-        <button className={`admin-nav-btn ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}>
-          <BarChart3 size={16} /> Tổng quan
-        </button>
-        <button className={`admin-nav-btn ${tab === 'pricing' ? 'active' : ''}`} onClick={() => setTab('pricing')}>
-          <Tag size={16} /> Định giá động
-        </button>
-        <button className={`admin-nav-btn ${tab === 'products' ? 'active' : ''}`} onClick={() => setTab('products')}>
-          <Package size={16} /> Sản phẩm ({overview?.kpi?.totalProducts ?? '—'})
-        </button>
-        <button className={`admin-nav-btn ${tab === 'orders' ? 'active' : ''}`} onClick={() => setTab('orders')}>
-          <ShoppingBag size={16} /> Đơn hàng
-        </button>
-        <button className={`admin-nav-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-          <History size={16} /> Lịch sử giá
-        </button>
-        <button className={`admin-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-          <Settings size={16} /> Cài đặt
-        </button>
-        <button className={`admin-nav-btn ${tab === 'qr' ? 'active' : ''}`} onClick={() => setTab('qr')}>
-          <QrCode size={16} /> Link & Mã QR thật
+    <div className="ta-shell">
+      {/* Thùy Anh's signature forest-green sidebar */}
+      <aside className="ta-sidebar">
+        <button className="ta-brand" onClick={() => setTab('overview')}>
+          <span className="ta-brand-mark">
+            <Leaf size={19} />
+          </span>
+          <span className="ta-brand-name">
+            ShopMart
+            <small>PRICING STUDIO</small>
+          </span>
         </button>
 
-        <div style={{ marginTop: 'auto', paddingTop: 12 }}>
-          <button className="admin-nav-btn" onClick={onBackToStore}>
-            <ArrowLeft size={16} /> Về cửa hàng khách
+        <div className="ta-side-caption">Quản trị hệ thống</div>
+        <nav className="ta-nav">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className={`ta-nav-item ${tab === id ? 'active' : ''}`}
+              onClick={() => setTab(id)}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+              {tab === id && <i className="ta-active-dot" />}
+            </button>
+          ))}
+        </nav>
+
+        <div className="ta-side-bottom">
+          <div className="ta-sys-status">
+            <i className="ta-status-dot" />
+            <span>MongoDB Atlas kết nối</span>
+            <Check size={14} style={{ marginLeft: 'auto', color: '#a5c4a0' }} />
+          </div>
+          <button className="ta-store-switch" onClick={onBackToStore}>
+            <span className="ta-store-avatar">
+              <Store size={17} />
+            </span>
+            <span>
+              <b>Về cửa hàng khách</b>
+              <small>Xem giao diện mua sắm</small>
+            </span>
+            <ChevronRight size={15} />
           </button>
         </div>
       </aside>
 
-      <main className="admin-main">
-        {tab === 'overview' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <h1 style={{ margin: 0, fontSize: 22 }}>Tổng quan Hệ thống & Model V4-G</h1>
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-muted)' }}>
-                  Tách bạch rõ dữ liệu mẫu khởi tạo (<code>isSeed: true</code>) và dữ liệu khách thật qua link/QR (<code>isSeed: false</code>).
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="btn btn-outline btn-sm" onClick={() => downloadCsv('events', 'real')}>
-                  <Download size={14} /> CSV Hành vi thật
-                </button>
-                <button className="btn btn-outline btn-sm" onClick={() => downloadCsv('orders', 'all')}>
-                  <Download size={14} /> CSV Đơn hàng
-                </button>
-                <button className="btn btn-outline btn-sm" onClick={() => downloadCsv('products', 'all')}>
-                  <Download size={14} /> CSV Sản phẩm
-                </button>
-              </div>
-            </div>
+      {/* Main Cream Paper Workspace */}
+      <div className="ta-workspace">
+        <header className="ta-topbar">
+          <div className="ta-crumb">
+            <span>ShopMart</span>
+            <ChevronRight size={14} />
+            <b>{activeNav?.label}</b>
+          </div>
 
-            <div className="kpi-grid">
-              <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="kpi-label">Sản phẩm đang bán</div>
-                <div className="kpi-val">{overview?.kpi?.totalProducts ?? 0}</div>
-                <div className="kpi-sub">DummyJSON (MIT) · {overview?.kpi?.lowStockCount ?? 0} sắp hết hàng</div>
-              </div>
-              <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="kpi-label">Đơn hàng (Khách thật / Tổng)</div>
-                <div className="kpi-val">
-                  {overview?.kpi?.realOrdersCount ?? 0} / {overview?.kpi?.totalOrders ?? 0}
-                </div>
-                <div className="kpi-sub">Doanh thu thật: {money(overview?.kpi?.realRevenue ?? 0)}</div>
-              </div>
-              <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="kpi-label">Sự kiện hành vi NCKH (Thật)</div>
-                <div className="kpi-val">{overview?.kpi?.realEventsCount ?? 0}</div>
-                <div className="kpi-sub">Seed mẫu: {overview?.kpi?.seedEventsCount ?? 0} bản ghi</div>
-              </div>
-              <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="kpi-label">Tổng doanh thu (gồm Seed)</div>
-                <div className="kpi-val">{money(overview?.kpi?.totalRevenue ?? 0)}</div>
-                <div className="kpi-sub">{overview?.kpi?.totalUsers ?? 0} tài khoản khách hàng</div>
-              </div>
-            </div>
+          <div className="ta-search">
+            <Search size={14} />
+            <input
+              placeholder="Tìm sản phẩm, SKU, danh mục..."
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value)
+                if (tab !== 'products' && e.target.value.trim()) setTab('products')
+              }}
+            />
+          </div>
 
-            <div className="panel" style={{ marginTop: 16 }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={16} color="var(--brand)" /> Khoảng cách lợi nhuận tới Oracle (%) — Thực nghiệm FRN-50K (40 seed holdout)
-              </h3>
-              <div style={{ width: '100%', height: 290 }}>
-                <ResponsiveContainer>
-                  <BarChart data={overview?.modelSummary?.holdoutGapPct || []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                    <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                    <YAxis unit="%" tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar dataKey="V2" name="V2 (CVP)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="V3" name="V3 (CDL+TLC)" fill="#14b8a6" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="V4" name="V4 (TLC-AW)" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="V4_G" name="V4-G (G-AW + PN-KM)" fill="#134e3a" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+          <div className="ta-profile">
+            <span className="ta-profile-avatar">TA</span>
+            <span>
+              <b>Admin Studio</b>
+              <small>Model V4-G Live</small>
+            </span>
+          </div>
+        </header>
 
-            <div className="panel">
-              <h3>Độ co giãn giá theo danh mục (Model V4 — CDL-H từ FRN-50K)</h3>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Danh mục ShopMart</th>
-                      <th>Mã FRN-50K</th>
-                      <th>Số quan sát (n_obs)</th>
-                      <th>γ Naive</th>
-                      <th>γ Model V4</th>
-                      <th>Khoảng tin cậy 95%</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Object.entries(overview?.modelSummary?.elasticityByCategory || {}).map(([cat, e]: any) => (
-                      <tr key={cat}>
-                        <td><strong>{cat}</strong></td>
-                        <td>#{e.frnCategoryId}</td>
-                        <td>{e.nObs.toLocaleString('vi-VN')}</td>
-                        <td>{e.gammaNaive}</td>
-                        <td><span className="tag green">{e.gammaV4}</span></td>
-                        <td>[{e.ciV4[0]}, {e.ciV4[1]}]</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </>
-        )}
-
-        {tab === 'pricing' && config && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <h1 style={{ margin: 0, fontSize: 22 }}>Studio Định giá động (Model V4-G)</h1>
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-muted)' }}>
-                  Nguồn tính toán:{' '}
-                  <span className={`tag ${mlSource === 'ml' ? 'green' : 'amber'}`}>
-                    {mlSource === 'ml' ? 'Python FastAPI V4-G (Henry pricing_core)' : 'Rule Fallback (An toàn khi ML tắt)'}
-                  </span>
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="btn btn-outline btn-sm" onClick={loadSuggestions}>
-                  <RefreshCw size={14} /> Tính lại
-                </button>
-                <button className="btn btn-primary btn-sm" disabled={busy} onClick={applyAllDynamicPrices}>
-                  {busy ? 'Đang lưu...' : 'Áp dụng giá động vào DB'}
-                </button>
-              </div>
-            </div>
-
-            {/* AUTO DYNAMIC PRICING BAR (Yêu cầu mới của nhóm) */}
-            <div className="auto-price-banner">
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                <div className="trust-icon" style={{ background: '#134e3a', color: '#fff' }}>
-                  <Bot size={20} />
-                </div>
+        <main className="ta-main">
+          {tab === 'overview' && (
+            <>
+              <div className="ta-heading">
                 <div>
-                  <strong style={{ fontSize: 14.5, display: 'block' }}>
-                    Định giá động TỰ ĐỘNG (Model V4-G: greedyAW + PN-KM)
-                  </strong>
-                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                    Không cần kéo tay — hệ thống tự đọc tồn kho, độ co giãn γ và cập nhật giá an toàn kèm lý do vào MongoDB.
-                    {lastAutoRun ? ` · Chạy gần nhất: ${lastAutoRun}` : ''}
+                  <span className="ta-eyebrow"><i /> Không gian quản trị & định giá</span>
+                  <h1>Tổng quan kinh doanh</h1>
+                  <p>Tách bạch rõ dữ liệu mẫu khởi tạo (<code>isSeed: true</code>) và dữ liệu khách thật (<code>isSeed: false</code>).</p>
+                </div>
+                <button className="ta-btn ta-btn-primary" onClick={() => setTab('pricing')}>
+                  <Zap size={15} /> Mở Định giá động V4-G
+                </button>
+              </div>
+
+              <div className="ta-welcome">
+                <div className="ta-welcome-copy">
+                  <span className="ta-eyebrow"><i /> ShopMart Pricing Studio</span>
+                  <h2>Điều hành giá thông minh, dựa trên dữ liệu thực nghiệm.</h2>
+                  <p>
+                    Hệ thống kết nối trực tiếp <strong>MongoDB Atlas</strong> và lõi thuật toán <strong>Model V4-G (greedyAW + PN-KM)</strong> — hỗ trợ cả định giá tự động lẫn tinh chỉnh thủ công kèm giải thích lý do từng mức giá.
+                  </p>
+                  <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap' }}>
+                    <button className="ta-btn ta-btn-primary" onClick={() => setTab('pricing')}>
+                      Quản lý giá động
+                    </button>
+                    <button className="ta-btn ta-btn-outline" onClick={() => setTab('qr')}>
+                      <QrCode size={14} /> Lấy Link & Mã QR
+                    </button>
+                  </div>
+                </div>
+                <div className="ta-welcome-photo">
+                  <span>
+                    <i className="ta-status-dot" /> Dữ liệu đồng bộ thời gian thực
                   </span>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`switch-btn ${config.autoUpdate ? 'on' : ''}`}
-                  onClick={() => saveConfigAndPreview({ autoUpdate: !config.autoUpdate })}
-                >
-                  {config.autoUpdate ? 'Tự động: ĐANG BẬT' : 'Tự động: ĐANG TẮT'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={busy}
-                  onClick={runAutoDynamicPricingNow}
-                >
-                  <Zap size={14} /> {busy ? 'Đang chạy V4-G...' : 'Chạy tự động ngay'}
-                </button>
-              </div>
-            </div>
 
-            <div className="panel">
-              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 10 }}>
-                TINH CHỈNH THỦ CÔNG (TÙY CHỌN)
-              </div>
-              <div className="slider-grid">
-                <div className="slider-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
-                    <span>Hệ số mùa vụ</span>
-                    <span>{config.season.toFixed(2)}x</span>
+              <div className="ta-metrics">
+                <div className="ta-metric">
+                  <div className="ta-metric-top">
+                    <span>Sản phẩm đang bán</span>
+                    <i className="ta-metric-icon sage"><Package size={16} /></i>
                   </div>
-                  <input
-                    type="range"
-                    min="0.8"
-                    max="1.3"
-                    step="0.05"
-                    value={config.season}
-                    onChange={(e) => saveConfigAndPreview({ season: Number(e.target.value) })}
-                  />
+                  <div className="ta-metric-val">{overview?.kpi?.totalProducts ?? 0}</div>
+                  <div className="ta-metric-sub">{overview?.kpi?.lowStockCount ?? 0} sản phẩm sắp hết kho</div>
                 </div>
-                <div className="slider-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
-                    <span>Chỉ số nhu cầu</span>
-                    <span>{config.demand.toFixed(2)}x</span>
+                <div className="ta-metric">
+                  <div className="ta-metric-top">
+                    <span>Đơn thật / Tổng đơn</span>
+                    <i className="ta-metric-icon peach"><ShoppingBag size={16} /></i>
                   </div>
-                  <input
-                    type="range"
-                    min="0.7"
-                    max="1.4"
-                    step="0.05"
-                    value={config.demand}
-                    onChange={(e) => saveConfigAndPreview({ demand: Number(e.target.value) })}
-                  />
+                  <div className="ta-metric-val">{overview?.kpi?.realOrdersCount ?? 0} / {overview?.kpi?.totalOrders ?? 0}</div>
+                  <div className="ta-metric-sub">Doanh thu thật: {money(overview?.kpi?.realRevenue ?? 0)}</div>
                 </div>
-                <div className="slider-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
-                    <span>Trọng số tồn kho</span>
-                    <span>{config.inventoryWeight.toFixed(2)}x</span>
+                <div className="ta-metric">
+                  <div className="ta-metric-top">
+                    <span>Hành vi khách thật</span>
+                    <i className="ta-metric-icon lilac"><Activity size={16} /></i>
                   </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="1.5"
-                    step="0.05"
-                    value={config.inventoryWeight}
-                    onChange={(e) => saveConfigAndPreview({ inventoryWeight: Number(e.target.value) })}
-                  />
+                  <div className="ta-metric-val">{overview?.kpi?.realEventsCount ?? 0}</div>
+                  <div className="ta-metric-sub">Seed nền: {overview?.kpi?.seedEventsCount ?? 0} sự kiện</div>
                 </div>
-                <div className="slider-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
-                    <span>Độ nhạy giá (γ)</span>
-                    <span>{config.sensitivity.toFixed(2)}x</span>
+                <div className="ta-metric">
+                  <div className="ta-metric-top">
+                    <span>Tổng doanh thu</span>
+                    <i className="ta-metric-icon yellow"><TrendingUp size={16} /></i>
                   </div>
-                  <input
-                    type="range"
-                    min="0.6"
-                    max="1.5"
-                    step="0.05"
-                    value={config.sensitivity}
-                    onChange={(e) => saveConfigAndPreview({ sensitivity: Number(e.target.value) })}
-                  />
+                  <div className="ta-metric-val">{money(overview?.kpi?.totalRevenue ?? 0)}</div>
+                  <div className="ta-metric-sub">{overview?.kpi?.totalUsers ?? 0} tài khoản khách</div>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                <span>Cửa sổ học thích nghi (G-AW):</span>
-                {([21, 42, 90] as const).map((d) => (
-                  <button
-                    key={d}
-                    className={`btn btn-sm ${config.windowDays === d ? 'btn-primary' : 'btn-outline'}`}
-                    onClick={() => saveConfigAndPreview({ windowDays: d })}
-                  >
-                    {d} ngày
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            <div className="panel">
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Sản phẩm</th>
-                      <th>Danh mục</th>
-                      <th>Tồn</th>
-                      <th>Giá hiện tại</th>
-                      <th>Gợi ý Model V4-G</th>
-                      <th>Thay đổi</th>
-                      <th>γ</th>
-                      <th>Nhập kho (PN-KM)</th>
-                      <th>Lý do đề xuất (Explainable V4)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {suggestions.slice(0, 30).map((s) => (
-                      <tr key={s._id}>
-                        <td><strong>{s.name}</strong><div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{s.sku}</div></td>
-                        <td>{s.category}</td>
-                        <td>{s.stock}</td>
-                        <td>{money(s.currentPrice)}</td>
-                        <td style={{ fontWeight: 700, color: 'var(--brand)' }}>{money(s.suggestedPrice)}</td>
-                        <td>
-                          <span className={`tag ${s.deltaPct > 0 ? 'green' : s.deltaPct < 0 ? 'amber' : ''}`}>
-                            {s.deltaPct > 0 ? `+${s.deltaPct}%` : `${s.deltaPct}%`}
-                          </span>
-                        </td>
-                        <td>{s.gammaUsed}</td>
-                        <td>{s.restockQty !== undefined ? `+${s.restockQty}` : '—'}</td>
-                        <td style={{ fontSize: 12, color: 'var(--ink-muted)', minWidth: 240, lineHeight: 1.45 }}>
-                          {s.explanation || 'Theo công thức Model V4-G (greedyAW + PN-KM)'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </>
-        )}
+              <div className="ta-grid-2">
+                <div className="ta-panel" style={{ marginBottom: 0 }}>
+                  <h3>Khoảng cách lợi nhuận tới Oracle (%) — Model V4-G</h3>
+                  <div style={{ width: '100%', height: 265 }}>
+                    <ResponsiveContainer>
+                      <BarChart data={overview?.modelSummary?.holdoutGapPct || []}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e8e5dc" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11.5 }} />
+                        <YAxis unit="%" tick={{ fontSize: 11.5 }} />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="V2" name="V2 (CVP)" fill="#c6a267" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="V3" name="V3 (CDL+TLC)" fill="#77a979" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="V4" name="V4 (TLC-AW)" fill="#3d7a5b" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="V4_G" name="V4-G (G-AW + PN-KM)" fill="#174b35" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
 
-        {tab === 'products' && (
-          <div className="panel">
-            <h3>Danh mục sản phẩm ({products.length})</h3>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>SKU</th>
-                    <th>Tên sản phẩm</th>
-                    <th>Danh mục</th>
-                    <th>Giá gốc</th>
-                    <th>Giá bán</th>
-                    <th>Tồn kho</th>
-                    <th>Đã bán</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {products.map((p) => (
-                    <tr key={p._id}>
-                      <td><code>{p.sku}</code></td>
-                      <td><strong>{p.name}</strong></td>
-                      <td>{p.category}</td>
-                      <td>{money(p.basePrice)}</td>
-                      <td style={{ color: 'var(--brand)', fontWeight: 700 }}>{money(p.currentPrice)}</td>
-                      <td><span className={`tag ${p.stock <= 10 ? 'red' : 'green'}`}>{p.stock}</span></td>
-                      <td>{p.soldCount}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === 'orders' && (
-          <div className="panel">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
-              <h3 style={{ margin: 0 }}>Quản lý đơn hàng ({orders.length})</h3>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {(['all', 'real', 'seed'] as const).map((src) => (
-                  <button
-                    key={src}
-                    className={`btn btn-sm ${orderSourceFilter === src ? 'btn-primary' : 'btn-outline'}`}
-                    onClick={() => setOrderSourceFilter(src)}
-                  >
-                    {src === 'all' ? 'Tất cả' : src === 'real' ? 'Khách thật (QR)' : 'Dữ liệu mẫu'}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã đơn</th>
-                    <th>Nguồn</th>
-                    <th>Khách hàng</th>
-                    <th>Tổng tiền</th>
-                    <th>Thanh toán</th>
-                    <th>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {orders.map((o) => (
-                    <tr key={o._id}>
-                      <td><strong>{o.code}</strong></td>
-                      <td>
-                        <span className={`tag ${o.isSeed ? '' : 'green'}`}>
-                          {o.isSeed ? 'Seed mẫu' : 'Khách thật'}
-                        </span>
-                      </td>
-                      <td>
-                        {o.customer.name}
-                        <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{o.customer.phone}</div>
-                      </td>
-                      <td style={{ fontWeight: 700 }}>{money(o.total)}</td>
-                      <td>{o.paymentMethod}</td>
-                      <td>
-                        <select
-                          className="select"
-                          style={{ height: 30, fontSize: 12 }}
-                          value={o.status}
-                          onChange={(e) => updateOrderStatus(o._id, e.target.value)}
-                        >
-                          {Object.entries(STATUS_LABEL).map(([k, lbl]) => (
-                            <option key={k} value={k}>
-                              {lbl}
-                            </option>
+                <div className="ta-panel" style={{ marginBottom: 0 }}>
+                  <h3>Cơ cấu sản phẩm theo ngành</h3>
+                  <div style={{ width: '100%', height: 220 }}>
+                    <ResponsiveContainer>
+                      <PieChart>
+                        <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={82} paddingAngle={2}>
+                          {pieData.map((_: any, idx: number) => (
+                            <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
                           ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === 'history' && (
-          <div className="panel">
-            <h3>Lịch sử thay đổi giá động ({histories.length})</h3>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Thời gian</th>
-                    <th>Sản phẩm</th>
-                    <th>Giá cũ</th>
-                    <th>Giá mới</th>
-                    <th>%</th>
-                    <th>Phiên bản</th>
-                    <th>Lý do ghi nhận</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {histories.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: 24 }}>
-                        Chưa có đợt đổi giá nào. Hãy vào tab <strong>Định giá động</strong> và bấm <strong>Chạy tự động ngay</strong>!
-                      </td>
-                    </tr>
-                  ) : (
-                    histories.map((h) => (
-                      <tr key={h._id}>
-                        <td style={{ fontSize: 12 }}>{new Date(h.at).toLocaleString('vi-VN')}</td>
-                        <td><strong>{h.productName}</strong><div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{h.sku}</div></td>
-                        <td>{money(h.oldPrice)}</td>
-                        <td style={{ color: 'var(--brand)', fontWeight: 700 }}>{money(h.newPrice)}</td>
-                        <td><span className={`tag ${h.deltaPct > 0 ? 'green' : 'amber'}`}>{h.deltaPct > 0 ? `+${h.deltaPct}%` : `${h.deltaPct}%`}</span></td>
-                        <td><code>{h.modelVersion}</code></td>
-                        <td style={{ fontSize: 12, color: 'var(--ink-muted)', minWidth: 220 }}>{h.reason}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === 'settings' && config && (
-          <div className="panel" style={{ maxWidth: 680 }}>
-            <h3>Cài đặt cửa hàng & Lớp an toàn định giá</h3>
-            <div className="form-stack">
-              <div className="form-row-2">
-                <div className="field">
-                  <label>Tên cửa hàng</label>
-                  <input
-                    value={config.storeName}
-                    onChange={(e) => setConfig({ ...config, storeName: e.target.value })}
-                  />
-                </div>
-                <div className="field">
-                  <label>Hotline</label>
-                  <input
-                    value={config.hotline}
-                    onChange={(e) => setConfig({ ...config, hotline: e.target.value })}
-                  />
+                        </Pie>
+                        <Tooltip />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div style={{ display: 'grid', gap: 5, fontSize: 12 }}>
+                    {pieData.map((c: any, idx: number) => (
+                      <div key={c.name} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <i style={{ width: 8, height: 8, borderRadius: 2, background: PIE_COLORS[idx % PIE_COLORS.length], display: 'inline-block' }} />
+                          {c.name}
+                        </span>
+                        <strong>{c.value} sp</strong>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
-              <div className="form-row-2">
-                <div className="field">
-                  <label>Mức giảm tối đa (%)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={config.minDiscountPct}
-                    onChange={(e) => setConfig({ ...config, minDiscountPct: Number(e.target.value) })}
-                  />
-                </div>
-                <div className="field">
-                  <label>Mức tăng tối đa (%)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={config.maxIncreasePct}
-                    onChange={(e) => setConfig({ ...config, maxIncreasePct: Number(e.target.value) })}
-                  />
-                </div>
-              </div>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  saveConfigAndPreview({
-                    storeName: config.storeName,
-                    hotline: config.hotline,
-                    minDiscountPct: config.minDiscountPct,
-                    maxIncreasePct: config.maxIncreasePct,
-                  })
-                  onToast('Đã lưu cài đặt hệ thống!')
-                }}
-              >
-                Lưu cài đặt
-              </button>
-            </div>
-          </div>
-        )}
+            </>
+          )}
 
-        {tab === 'qr' && (
-          <div className="panel" style={{ maxWidth: 640 }}>
-            <h3>Chia sẻ Link & Mã QR cho khách hàng thật</h3>
-            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 0 }}>
-              Mọi khách hàng quét mã QR này trên điện thoại sẽ truy cập thẳng cửa hàng thật — thao tác xem/thêm giỏ/đặt đơn đều lưu vào <strong>MongoDB Atlas</strong> với cờ <code>isSeed: false</code>.
-            </p>
-            <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>
-              <img
-                src={qrImgUrl}
-                alt="QR Code ShopMart"
-                style={{ width: 200, height: 200, borderRadius: 12, border: '1px solid var(--line)', padding: 8, background: '#fff' }}
-              />
-              <div style={{ flex: 1, minWidth: 220 }}>
-                <div className="kpi-label" style={{ marginBottom: 6 }}>Đường dẫn hiện tại</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    readOnly
-                    value={storeUrl}
-                    style={{ flex: 1, height: 38, border: '1px solid var(--line)', borderRadius: 8, padding: '0 10px' }}
-                  />
-                  <button
-                    className="btn btn-primary btn-sm"
-                    style={{ height: 38 }}
-                    onClick={() => {
-                      navigator.clipboard.writeText(storeUrl)
-                      onToast('Đã sao chép đường dẫn cửa hàng!')
-                    }}
-                  >
-                    <Copy size={14} /> Copy
+          {tab === 'pricing' && config && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Thuật toán Henry (pricing_core.py)</span>
+                  <h1>Định giá động Model V4-G</h1>
+                  <p>
+                    Nguồn tính toán:{' '}
+                    <span className={`tag ${mlSource === 'ml' ? 'green' : 'amber'}`}>
+                      {mlSource === 'ml' ? 'Python FastAPI V4-G (Online)' : 'Fallback V4-G (An toàn)'}
+                    </span>
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="ta-btn ta-btn-outline" onClick={loadSuggestions}>
+                    <RefreshCw size={14} /> Tính lại
+                  </button>
+                  <button className="ta-btn ta-btn-primary" disabled={busy} onClick={applyAllDynamicPrices}>
+                    {busy ? 'Đang lưu...' : 'Áp dụng giá động vào DB'}
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
-        )}
-      </main>
+
+              {/* AUTO DYNAMIC PRICING */}
+              <div className="auto-price-banner" style={{ background: '#e9eee2', borderColor: '#d0dcc8' }}>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  <div className="trust-icon" style={{ background: '#174b35', color: '#fff' }}>
+                    <Bot size={20} />
+                  </div>
+                  <div>
+                    <strong style={{ fontSize: 14.5, display: 'block', color: '#23372b' }}>
+                      Chế độ định giá động TỰ ĐỘNG (greedyAW + PN-KM)
+                    </strong>
+                    <span style={{ fontSize: 12.5, color: '#5b695d' }}>
+                      Hệ thống tự đọc tồn kho, độ co giãn γ và cập nhật giá an toàn kèm lý do vào MongoDB.
+                      {lastAutoRun ? ` · Chạy gần nhất: ${lastAutoRun}` : ''}
+                    </span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`switch-btn ${config.autoUpdate ? 'on' : ''}`}
+                    onClick={() => saveConfigAndPreview({ autoUpdate: !config.autoUpdate })}
+                  >
+                    {config.autoUpdate ? 'Tự động: ĐANG BẬT' : 'Tự động: ĐANG TẮT'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ta-btn ta-btn-primary"
+                    disabled={busy}
+                    onClick={runAutoDynamicPricingNow}
+                  >
+                    <Zap size={14} /> {busy ? 'Đang chạy...' : 'Chạy tự động ngay'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="ta-tabs">
+                <button className={pricingSub === 'suggest' ? 'active' : ''} onClick={() => setPricingSub('suggest')}>
+                  Bảng đề xuất giá & Lý do (Explainable V4)
+                </button>
+                <button className={pricingSub === 'rules' ? 'active' : ''} onClick={() => setPricingSub('rules')}>
+                  Tinh chỉnh thủ công & Cửa sổ học
+                </button>
+              </div>
+
+              {pricingSub === 'rules' && (
+                <div className="ta-panel">
+                  <div className="slider-grid">
+                    <div className="slider-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
+                        <span>Hệ số mùa vụ</span><span>{config.season.toFixed(2)}x</span>
+                      </div>
+                      <input type="range" min="0.8" max="1.3" step="0.05" value={config.season}
+                        onChange={(e) => saveConfigAndPreview({ season: Number(e.target.value) })} />
+                    </div>
+                    <div className="slider-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
+                        <span>Chỉ số nhu cầu</span><span>{config.demand.toFixed(2)}x</span>
+                      </div>
+                      <input type="range" min="0.7" max="1.4" step="0.05" value={config.demand}
+                        onChange={(e) => saveConfigAndPreview({ demand: Number(e.target.value) })} />
+                    </div>
+                    <div className="slider-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
+                        <span>Trọng số tồn kho</span><span>{config.inventoryWeight.toFixed(2)}x</span>
+                      </div>
+                      <input type="range" min="0.5" max="1.5" step="0.05" value={config.inventoryWeight}
+                        onChange={(e) => saveConfigAndPreview({ inventoryWeight: Number(e.target.value) })} />
+                    </div>
+                    <div className="slider-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
+                        <span>Độ nhạy giá (γ)</span><span>{config.sensitivity.toFixed(2)}x</span>
+                      </div>
+                      <input type="range" min="0.6" max="1.5" step="0.05" value={config.sensitivity}
+                        onChange={(e) => saveConfigAndPreview({ sensitivity: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                    <span>Cửa sổ học thích nghi (G-AW):</span>
+                    {([21, 42, 90] as const).map((d) => (
+                      <button
+                        key={d}
+                        className={`ta-btn ${config.windowDays === d ? 'ta-btn-primary' : 'ta-btn-outline'}`}
+                        onClick={() => saveConfigAndPreview({ windowDays: d })}
+                      >
+                        {d} ngày
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="ta-panel">
+                <div className="ta-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Sản phẩm</th>
+                        <th>Danh mục</th>
+                        <th>Tồn</th>
+                        <th>Giá hiện tại</th>
+                        <th>Gợi ý V4-G</th>
+                        <th>Thay đổi</th>
+                        <th>γ</th>
+                        <th>Nhập (PN-KM)</th>
+                        <th>Lý do đề xuất (Explainable V4)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {suggestions.slice(0, 30).map((s) => (
+                        <tr key={s._id}>
+                          <td><strong>{s.name}</strong><div style={{ fontSize: 11, color: '#8b9086' }}>{s.sku}</div></td>
+                          <td>{s.category}</td>
+                          <td>{s.stock}</td>
+                          <td>{money(s.currentPrice)}</td>
+                          <td style={{ fontWeight: 700, color: '#174b35' }}>{money(s.suggestedPrice)}</td>
+                          <td>
+                            <span className={`tag ${s.deltaPct > 0 ? 'green' : s.deltaPct < 0 ? 'amber' : ''}`}>
+                              {s.deltaPct > 0 ? `+${s.deltaPct}%` : `${s.deltaPct}%`}
+                            </span>
+                          </td>
+                          <td>{s.gammaUsed}</td>
+                          <td>{s.restockQty !== undefined ? `+${s.restockQty}` : '—'}</td>
+                          <td style={{ fontSize: 12, color: '#656d63', minWidth: 240, lineHeight: 1.45 }}>
+                            {s.explanation || 'Theo công thức Model V4-G'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'orders' && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Đồng bộ MongoDB Atlas</span>
+                  <h1>Quản lý đơn hàng ({orders.length})</h1>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {(['all', 'real', 'seed'] as const).map((src) => (
+                    <button
+                      key={src}
+                      className={`ta-btn ${orderSourceFilter === src ? 'ta-btn-primary' : 'ta-btn-outline'}`}
+                      onClick={() => setOrderSourceFilter(src)}
+                    >
+                      {src === 'all' ? 'Tất cả' : src === 'real' ? 'Khách thật (QR)' : 'Dữ liệu mẫu'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="ta-panel">
+                <div className="ta-table-wrap">
+                  <table>
+                    <thead>
+                      <tr><th>Mã đơn</th><th>Nguồn</th><th>Khách hàng</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái</th></tr>
+                    </thead>
+                    <tbody>
+                      {orders.map((o) => (
+                        <tr key={o._id}>
+                          <td><strong>{o.code}</strong></td>
+                          <td><span className={`tag ${o.isSeed ? '' : 'green'}`}>{o.isSeed ? 'Seed mẫu' : 'Khách thật'}</span></td>
+                          <td>{o.customer.name}<div style={{ fontSize: 11, color: '#8b9086' }}>{o.customer.phone}</div></td>
+                          <td style={{ fontWeight: 700 }}>{money(o.total)}</td>
+                          <td>{o.paymentMethod}</td>
+                          <td>
+                            <select className="select" style={{ height: 30, fontSize: 12 }} value={o.status}
+                              onChange={(e) => updateOrderStatus(o._id, e.target.value)}>
+                              {Object.entries(STATUS_LABEL).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'products' && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Catalog đa ngành</span>
+                  <h1>Danh mục sản phẩm ({filteredProducts.length})</h1>
+                </div>
+              </div>
+              <div className="ta-panel">
+                <div className="ta-table-wrap">
+                  <table>
+                    <thead><tr><th>SKU</th><th>Tên sản phẩm</th><th>Danh mục</th><th>Giá gốc</th><th>Giá bán</th><th>Tồn kho</th><th>Đã bán</th></tr></thead>
+                    <tbody>
+                      {filteredProducts.map((p) => (
+                        <tr key={p._id}>
+                          <td><code>{p.sku}</code></td>
+                          <td><strong>{p.name}</strong></td>
+                          <td>{p.category}</td>
+                          <td>{money(p.basePrice)}</td>
+                          <td style={{ color: '#174b35', fontWeight: 700 }}>{money(p.currentPrice)}</td>
+                          <td><span className={`tag ${p.stock <= 10 ? 'red' : 'green'}`}>{p.stock}</span></td>
+                          <td>{p.soldCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'reports' && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Báo cáo & Xuất dữ liệu NCKH</span>
+                  <h1>Báo cáo hiệu quả & Xu hướng</h1>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="ta-btn ta-btn-outline" onClick={() => downloadCsv('events', 'real')}>
+                    <Download size={14} /> CSV Hành vi thật
+                  </button>
+                  <button className="ta-btn ta-btn-outline" onClick={() => downloadCsv('orders', 'all')}>
+                    <Download size={14} /> CSV Đơn hàng
+                  </button>
+                  <button className="ta-btn ta-btn-outline" onClick={() => downloadCsv('products', 'all')}>
+                    <Download size={14} /> CSV Sản phẩm
+                  </button>
+                </div>
+              </div>
+
+              <div className="ta-panel">
+                <h3>Xu hướng doanh thu mẫu theo tuần (minh họa)</h3>
+                <div style={{ width: '100%', height: 240 }}>
+                  <ResponsiveContainer>
+                    <AreaChart data={TREND_SERIES}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e8e5dc" />
+                      <XAxis dataKey="d" />
+                      <YAxis />
+                      <Tooltip />
+                      <Area type="monotone" dataKey="rev" name="Giá cố định" stroke="#c6a267" fill="#f5efd9" />
+                      <Area type="monotone" dataKey="opt" name="Giá động V4-G" stroke="#174b35" fill="#dce7d5" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="ta-panel">
+                <h3>Độ co giãn giá theo danh mục (Model V4 — FRN-50K)</h3>
+                <div className="ta-table-wrap">
+                  <table>
+                    <thead><tr><th>Danh mục</th><th>Mã FRN-50K</th><th>n_obs</th><th>γ Naive</th><th>γ Model V4</th><th>CI 95%</th></tr></thead>
+                    <tbody>
+                      {Object.entries(overview?.modelSummary?.elasticityByCategory || {}).map(([cat, e]: any) => (
+                        <tr key={cat}>
+                          <td><strong>{cat}</strong></td>
+                          <td>#{e.frnCategoryId}</td>
+                          <td>{e.nObs.toLocaleString('vi-VN')}</td>
+                          <td>{e.gammaNaive}</td>
+                          <td><span className="tag green">{e.gammaV4}</span></td>
+                          <td>[{e.ciV4[0]}, {e.ciV4[1]}]</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'history' && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Đối chứng nghiên cứu</span>
+                  <h1>Lịch sử thay đổi giá động ({histories.length})</h1>
+                </div>
+              </div>
+              <div className="ta-panel">
+                <div className="ta-table-wrap">
+                  <table>
+                    <thead><tr><th>Thời gian</th><th>Sản phẩm</th><th>Giá cũ</th><th>Giá mới</th><th>%</th><th>Phiên bản</th><th>Lý do ghi nhận</th></tr></thead>
+                    <tbody>
+                      {histories.length === 0 ? (
+                        <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24, color: '#8b9086' }}>
+                          Chưa có đợt đổi giá nào. Vào <strong>Định giá động</strong> → bấm <strong>Chạy tự động ngay</strong>!
+                        </td></tr>
+                      ) : histories.map((h) => (
+                        <tr key={h._id}>
+                          <td style={{ fontSize: 12 }}>{new Date(h.at).toLocaleString('vi-VN')}</td>
+                          <td><strong>{h.productName}</strong><div style={{ fontSize: 11, color: '#8b9086' }}>{h.sku}</div></td>
+                          <td>{money(h.oldPrice)}</td>
+                          <td style={{ color: '#174b35', fontWeight: 700 }}>{money(h.newPrice)}</td>
+                          <td><span className={`tag ${h.deltaPct > 0 ? 'green' : 'amber'}`}>{h.deltaPct > 0 ? `+${h.deltaPct}%` : `${h.deltaPct}%`}</span></td>
+                          <td><code>{h.modelVersion}</code></td>
+                          <td style={{ fontSize: 12, color: '#656d63', minWidth: 220 }}>{h.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'settings' && config && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Cấu hình hệ thống</span>
+                  <h1>Cài đặt cửa hàng & Lớp an toàn</h1>
+                </div>
+              </div>
+              <div className="ta-panel" style={{ maxWidth: 680 }}>
+                <div className="form-stack">
+                  <div className="form-row-2">
+                    <div className="field"><label>Tên cửa hàng</label>
+                      <input value={config.storeName} onChange={(e) => setConfig({ ...config, storeName: e.target.value })} />
+                    </div>
+                    <div className="field"><label>Hotline</label>
+                      <input value={config.hotline} onChange={(e) => setConfig({ ...config, hotline: e.target.value })} />
+                    </div>
+                  </div>
+                  <div className="form-row-2">
+                    <div className="field"><label>Mức giảm tối đa (%)</label>
+                      <input type="number" min={0} max={60} value={config.minDiscountPct}
+                        onChange={(e) => setConfig({ ...config, minDiscountPct: Number(e.target.value) })} />
+                    </div>
+                    <div className="field"><label>Mức tăng tối đa (%)</label>
+                      <input type="number" min={0} max={60} value={config.maxIncreasePct}
+                        onChange={(e) => setConfig({ ...config, maxIncreasePct: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <button className="ta-btn ta-btn-primary" onClick={() => {
+                    saveConfigAndPreview({
+                      storeName: config.storeName, hotline: config.hotline,
+                      minDiscountPct: config.minDiscountPct, maxIncreasePct: config.maxIncreasePct,
+                    })
+                    onToast('Đã lưu cài đặt hệ thống!')
+                  }}>Lưu cài đặt</button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'qr' && (
+            <>
+              <div className="ta-heading">
+                <div>
+                  <span className="ta-eyebrow"><i /> Kênh thu thập dữ liệu thật</span>
+                  <h1>Chia sẻ Link & Mã QR cho khách hàng</h1>
+                </div>
+              </div>
+              <div className="ta-panel" style={{ maxWidth: 640 }}>
+                <p style={{ fontSize: 13.5, color: '#5b695d', marginTop: 0 }}>
+                  Mọi khách hàng quét mã QR này trên điện thoại sẽ vào thẳng cửa hàng thật — thao tác xem/thêm giỏ/đặt đơn đều lưu vào <strong>MongoDB Atlas</strong> với cờ <code>isSeed: false</code>.
+                </p>
+                <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>
+                  <img src={qrImgUrl} alt="QR Code ShopMart"
+                    style={{ width: 200, height: 200, borderRadius: 12, border: '1px solid #e8e5dc', padding: 8, background: '#fff' }} />
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <div className="kpi-label" style={{ marginBottom: 6 }}>Đường dẫn hiện tại</div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input readOnly value={storeUrl}
+                        style={{ flex: 1, height: 38, border: '1px solid #e6e4dc', borderRadius: 6, padding: '0 10px', background: '#fffefa' }} />
+                      <button className="ta-btn ta-btn-primary" onClick={() => {
+                        navigator.clipboard.writeText(storeUrl)
+                        onToast('Đã sao chép đường dẫn cửa hàng!')
+                      }}><Copy size={14} /> Copy</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+
+        <footer className="ta-footer">
+          <span>© 2026 ShopMart Pricing Studio</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <i className="ta-status-dot" /> Dữ liệu MongoDB Atlas đồng bộ trực tiếp
+          </span>
+        </footer>
+      </div>
     </div>
   )
 }

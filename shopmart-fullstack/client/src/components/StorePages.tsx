@@ -413,7 +413,7 @@ export function ContactPage({
             </div>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <div className="trust-icon"><Mail size={18} /></div>
-              <div><strong>Email hỗ trợ</strong><div style={{ color: 'var(--ink-muted)', fontSize: 13 }}>support@shopmart.vn</div></div>
+              <div><strong>Email hỗ trợ</strong><div style={{ color: 'var(--ink-muted)', fontSize: 13 }}>shmilu2006@gmail.com</div></div>
             </div>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <div className="trust-icon"><Clock size={18} /></div>
